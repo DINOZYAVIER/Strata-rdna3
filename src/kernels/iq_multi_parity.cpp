@@ -430,6 +430,11 @@ int main(int argc, char** argv) {
     for (int gu : {12, 13})
         for (int dt : {7, 8}) check_grouped(gu, dt, 2560, 640, s, rng);
     for (int gu : {12, 13}) check_grouped(gu, 13, 2048, 512, s, rng);   // Qwen3.6-35B-A3B's geometry
+#ifdef STRATA_IQ_DOWN_FMTS
+    // a mixed-IQ pack (GSQ-RCO IQ3_XXS): its down types on Qwen4-35B-A3B's geometry, the Split path against the old kernels
+    for (int gu : {16, 17, 18, 21, 22, 29})
+        for (int dt : {16, 17, 18, 21, 22, 29}) check_grouped(gu, dt, 2048, 512, s, rng);
+#endif
     check_q8_1_finite(s, rng);
     if (do_bench) bench(s, rng);
     std::printf("iq_multi_parity: %d failures\n", g_fail);

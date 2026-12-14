@@ -358,10 +358,21 @@ int main(int argc, char** argv) {
                    14,
 #endif
                    8})        // STRATA_GU_FMTS
+#ifdef STRATA_IQ_DOWN_FMTS
+        for (int dt : {20, 23, 42, 7, 8, 16, 17, 18, 21, 22, 29}) check(gu, dt, 512, 256, s, rng);   // STRATA_D_FMTS; IQ4_XS: n_ff % 256
+#else
         for (int dt : {20, 23, 42, 7, 8}) check(gu, dt, 512, 256, s, rng);   // STRATA_D_FMTS; IQ4_XS: n_ff % 256
+#endif
     check(42, 42, 2560, 640, s, rng);
     check(21, 20, 2560, 640, s, rng);                                   // a model's shapes
     check(21, 23, 2560, 768, s, rng);
+#ifdef STRATA_IQ_DOWN_FMTS
+    // a mixed-IQ pack's own shapes and pairs: Qwen4-35B-A3B's 2048/512 with its GSQ-RCO down types
+    for (int gu : {16, 29, 22, 21}) check(gu, 21, 2048, 512, s, rng);
+    check(16, 17, 2048, 512, s, rng);
+    check(22, 22, 2048, 512, s, rng);
+    check(18, 18, 2048, 512, s, rng);
+#endif
     if (do_bench) bench(s, rng);
     std::printf("native_grouped_parity: %d failures\n", g_fail);
     cudaStreamDestroy(s);

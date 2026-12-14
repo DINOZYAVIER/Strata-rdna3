@@ -97,6 +97,14 @@ option(STRATA_Q6K_EXPERTS "Build the Q6_K gate/up grouped expert kernels (UD-Q6_
 if(STRATA_Q6K_EXPERTS)
   add_compile_definitions(STRATA_Q6K_EXPERTS=1)
 endif()
+# The 2-3 bit IQ types as the down format of the grouped expert kernels (STRATA_D_FMTS in iq_kernels.cu).  A pack whose
+# down projections are IQ2_XXS / IQ2_XS / IQ3_XXS / IQ3_S / IQ2_S / IQ1_M - GSQ-RCO IQ3_XXS of Qwen4-35B-A3B is one -
+# refuses to load without them.  Off by default: six more instances of every down kernel for a shape nothing else ships,
+# and those types run on the CUDA layout, slower to decode than the 4-bit downs.
+option(STRATA_IQ_DOWN_FMTS "Build the low-bit IQ down grouped expert kernels (mixed-IQ packs, e.g. GSQ-RCO IQ3_XXS)" OFF)
+if(STRATA_IQ_DOWN_FMTS)
+  add_compile_definitions(STRATA_IQ_DOWN_FMTS=1)
+endif()
 option(STRATA_ORCA_Q4KS_MMQ "Build the GGML Q5_0 MMQ instance for OrcaRouter Q4_K_S" OFF)
 # CUDA: the pointer-table MMQ behind STRATA_MMQ_DIRECT=1 (the prompt path's MMQ reads resident experts in their cache
 # slots through a Strata-side copy of llama.cpp's MMQ scheduler, src/prefill/moe_mmq_tab.cuh).  Off by default, like

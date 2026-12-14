@@ -70,6 +70,34 @@ int main() {
         ck(cudaFree(dx)); ck(cudaFree(dw)); ck(cudaFree(ref)); ck(cudaFree(got)); ck(cudaFree(aux)); ck(cudaFree(aref));
         ++cases;
     }
+    // agl-184: a verify window's BF16 attn_k / attn_v (Qwen4, 2048 -> 512), its n rows in launches of up to 8
+    // (verify.cpp kv_proj), against each row alone
+    for (int nw : {1, 5, 8, 9, 160}) {
+        const int ni = 2048, no = 512;
+        std::mt19937 rng(184 + nw);
+        std::uniform_real_distribution<float> d(-1.f, 1.f);
+        std::vector<float> x((size_t) nw * ni);
+        std::vector<uint16_t> w((size_t) no * ni);
+        for (auto& v : x) v = d(rng);
+        for (auto& v : w) { const float f = d(rng); uint32_t b; std::memcpy(&b,&f,4); v = uint16_t(b >> 16); }
+        float* dx = alloc<float>(x.size()); uint16_t* dw = alloc<uint16_t>(w.size());
+        const size_t count = (size_t) nw * no;
+        float* ref = alloc<float>(count); float* got = alloc<float>(count);
+        ck(cudaMemcpy(dx,x.data(),x.size()*4,cudaMemcpyHostToDevice));
+        ck(cudaMemcpy(dw,w.data(),w.size()*2,cudaMemcpyHostToDevice));
+        ck(cudaMemset(got,0xff,count*4));
+        for (int t = 0; t < nw; ++t) k::bf16_gemv_fp32_mmvf(dx+(size_t)t*ni,dw,ref+(size_t)t*no,ni,no,s);
+        for (int c = 0; c < nw; c += 8)
+            k::bf16_gemv_fp32_mmvf_multi(dx+(size_t)c*ni,ni,dw,got+(size_t)c*no,no,ni,no,nw-c < 8 ? nw-c : 8,s);
+        ck(cudaStreamSynchronize(s));
+        std::vector<uint32_t> aa(count),bb(count);
+        ck(cudaMemcpy(aa.data(),ref,count*4,cudaMemcpyDeviceToHost));
+        ck(cudaMemcpy(bb.data(),got,count*4,cudaMemcpyDeviceToHost));
+        size_t bad = 0; for (size_t i=0;i<count;++i) bad += aa[i]!=bb[i];
+        values += count; mismatches += bad; ++cases;
+        if (bad) std::printf("FAIL kv window n=%d different=%zu\n",nw,bad);
+        ck(cudaFree(dx)); ck(cudaFree(dw)); ck(cudaFree(ref)); ck(cudaFree(got));
+    }
     ck(cudaStreamDestroy(s));
     std::printf("mmvf_rows_parity: %zu cases, %zu values, %zu mismatches\n",cases,values,mismatches);
     return mismatches ? 1 : 0;

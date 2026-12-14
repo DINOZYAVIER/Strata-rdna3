@@ -622,6 +622,17 @@ bool native_of(const WeightRef* w, const std::string& name, std::string& err) {
     return true;
 }
 
+// [claude] agl-184: a QSA layer's attn_k / attn_v kept as BF16 in the pack (Qwen4 GSQ-RCO) has no native copy -
+// native dense serves quantized types only - so the window reads the arena's BF16 rows, as the indexer does
+bool bf16_arena(const WeightRef* w) {
+    return w != nullptr && w->native_data == nullptr && !w->quantized() && w->kind == WeightKind::Bf16InF32 &&
+           w->data != nullptr && w->resident && w->map_pitch == 0;
+}
+
+bool native_or_bf16(const WeightRef* w, const std::string& name, std::string& err) {
+    return bf16_arena(w) || native_of(w, name, err);
+}
+
 }  // namespace
 
 namespace {
@@ -2127,8 +2138,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                 *wqn = need(v, "attn_q_norm.weight", err), *wkn = need(v, "attn_k_norm.weight", err),
                                 *wiqn = need(v, "indexer.q_norm.weight", err), *wikn = need(v, "indexer.k_norm.weight", err);
                 if (!wik || !wq || !wk || !wv || !wo || !wiq || !wqn || !wkn || !wiqn || !wikn) return false;
-                if (!native_of(wq, v.name("attn_q.weight"), err) || !native_of(wk, v.name("attn_k.weight"), err) ||
-                    !native_of(wv, v.name("attn_v.weight"), err) || !native_of(wo, v.name("attn_output.weight"), err))
+                if (!native_of(wq, v.name("attn_q.weight"), err) || !native_or_bf16(wk, v.name("attn_k.weight"), err) ||
+                    !native_or_bf16(wv, v.name("attn_v.weight"), err) || !native_of(wo, v.name("attn_output.weight"), err))
                     return false;
                 auto norm_rope_on = [&](float* data, const WeightRef* norm, int rows, int cols, const int32_t* pos,
                                         cudaStream_t sx) {
@@ -2346,12 +2357,20 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (!sidem) idx_key(cs);
 #endif
                 stamp(l, 7, grp);
+                // agl-184: a BF16 wk / wv with no native copy reads mixed_ (the float input xq_ was quantized from), up to 8
+                // rows a launch; a native one (q8xl's BF16 type 30 included) keeps mm
+                auto kv_proj = [&](const WeightRef* w, float* out) {
+                    if (!bf16_arena(w)) { mm(w, out, (int) N, (int) (NKV * HD)); return; }
+                    for (int c = 0; c < n; c += 8)
+                        bf16_gemv_fp32_mmvf_multi(mixed_ + (tb + c) * N, N, (const uint16_t*) w->data, out + c * NKV * HD,
+                                                  NKV * HD, N, NKV * HD, n - c < 8 ? n - c : 8, cs);
+                };
 #if __has_include("strata/core/geometry_selected.hpp")
                 if (!mm2(wk, kcur_ + tb * NKV * HD, (int) (NKV * HD), wv, vcur_ + tb * NKV * HD, (int) (NKV * HD), (int) N))
 #endif
                 {
-                mm(wk, kcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD));
-                mm(wv, vcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD));
+                kv_proj(wk, kcur_ + tb * NKV * HD);
+                kv_proj(wv, vcur_ + tb * NKV * HD);
                 }
 #if __has_include("strata/core/geometry_selected.hpp")
                 if (q4nr) {

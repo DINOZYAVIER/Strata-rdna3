@@ -37,7 +37,7 @@ void check(bool ok, const char* what) {
     if (!ok) ++failures;
 }
 
-bool write_fixture(const std::string& path, size_t& n_vocab, bool split) {
+bool write_fixture(const std::string& path, size_t& n_vocab, bool split, const char* pre = "default") {
     std::vector<std::string> tokens;
     for (int i = 0; i < 256; ++i) tokens.push_back(std::string("t") + std::to_string(i));
     tokens.push_back("<|endoftext|>");
@@ -52,7 +52,7 @@ bool write_fixture(const std::string& path, size_t& n_vocab, bool split) {
     o.num<uint64_t>(n_kv);
     o.kv_str("general.architecture", "llama");
     o.kv_str("tokenizer.ggml.model", "gpt2");
-    o.kv_str("tokenizer.ggml.pre", "default");
+    o.kv_str("tokenizer.ggml.pre", pre);
     o.kv_strs("tokenizer.ggml.tokens", tokens);
     o.kv_i32s("tokenizer.ggml.token_type", types);
     o.kv_strs("tokenizer.ggml.merges", {"t1 t2"});
@@ -83,11 +83,13 @@ bool write_fixture(const std::string& path, size_t& n_vocab, bool split) {
 int main(int argc, char** argv) {
     const std::string dir = argc > 1 ? argv[1] : ".";
     llama_backend_init();
-    for (int split = 0; split < 2; ++split) {
-        const std::string label = split ? " (a first shard whose other shards are missing)" : "";
-        const std::string path = dir + "/strata-vision-gguf-test-" + std::to_string(split) + ".gguf";
+    for (int c = 0; c < 3; ++c) {   // 2: Qwen4's pre-tokenizer "qwen4", which the header copy writes as "qwen35" (agl-185)
+        const int split = c == 1;
+        const std::string label = c == 1 ? " (a first shard whose other shards are missing)"
+                                : c == 2 ? " (pre-tokenizer qwen4)" : "";
+        const std::string path = dir + "/strata-vision-gguf-test-" + std::to_string(c) + ".gguf";
         size_t n_vocab = 0;
-        check(write_fixture(path, n_vocab, split == 1), ("wrote a GGUF with tensor types 145 and 146" + label).c_str());
+        check(write_fixture(path, n_vocab, split == 1, c == 2 ? "qwen4" : "default"), ("wrote a GGUF with tensor types 145 and 146" + label).c_str());
         llama_model_params mp = llama_model_default_params();
         mp.vocab_only = true;
         llama_model* plain = llama_model_load_from_file(path.c_str(), mp);

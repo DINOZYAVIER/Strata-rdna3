@@ -5561,8 +5561,15 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     ++qsa_index;
                     if (!kv_prefetch_after(l + 1, qsa_index)) return false;
                     } else {   // [claude] (TP prefill: the one-card read below)
-                    if (!native_proj(m.gemm, wk, m.mixed_h, m.Kc, T, v.name("attn_k.weight"), err)) return false;
-                    if (!native_proj(m.gemm, wv, m.mixed_h, m.Vc, T, v.name("attn_v.weight"), err)) return false;
+                    // agl-185: a BF16 attn_k / attn_v (Qwen4 GSQ-RCO) has no native blocks - the arena's BF16 rows on the
+                    // mixer's BF16 image, as the indexer's projections below
+                    auto kv_proj = [&](const core::WeightRef* w, float* out, const char* suffix) {
+                        if (!w->native_data && w->kind == core::WeightKind::Bf16InF32 && w->data)
+                            return bf16_proj(m.gemm, w, m.mixed_bf, out, T, v.name(suffix), err, 0, m.mixed_bf_lo);
+                        return native_proj(m.gemm, w, m.mixed_h, out, T, v.name(suffix), err);
+                    };
+                    if (!kv_proj(wk, m.Kc, "attn_k.weight")) return false;
+                    if (!kv_proj(wv, m.Vc, "attn_v.weight")) return false;
                     pt.mark(kPfQsaQ, cs);
                     if (!native_proj(m.gemm, wq, m.mixed_h, m.Qf, T, v.name("attn_q.weight"), err)) return false;
                     pt.mark(kPfQsaIdxProj, cs);
